@@ -1,0 +1,5 @@
+dependencies:
+  idf: ">=5.5.0"
+  # NOTE: esp_lcd_st7703 is NOT taken from the registry — see
+  # components/esp_lcd_st7703 (vendored, patched). Details in README.md.
+  espressif/led_strip: "^3.0.0"

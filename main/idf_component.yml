@@ -1,0 +1,9 @@
+dependencies:
+  idf: ">=5.5.0"
+  lvgl/lvgl: "^9.3.0"
+  espressif/esp_lvgl_port: "^2.8.0"
+  # Pinned exactly: must match the esp-hosted slave already flashed on the
+  # badge's ESP32-C6 (shipped with BadgeVMS).
+  espressif/esp_hosted: "2.0.17"
+  espressif/esp_wifi_remote: "^0.14.4"
+  espressif/esp_video: "*"

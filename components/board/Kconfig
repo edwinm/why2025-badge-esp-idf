@@ -1,0 +1,19 @@
+menu "WHY2025 badge"
+
+    choice BADGE_SCREEN_TYPE
+        prompt "Display panel type"
+        default BADGE_SCREEN_TYPE_BONO
+        help
+            Two 720x720 ST7703 panel variants shipped on WHY2025 badges and
+            they need different init sequences and DPI clocks. BONO has a
+            black bezel (badge v2.1), MOUNTAIN has a blue bezel (badge v2.5).
+            A wrong choice shows up as a shifted/garbled or blank image.
+
+        config BADGE_SCREEN_TYPE_BONO
+            bool "BONO (black bezel, badge v2.1)"
+
+        config BADGE_SCREEN_TYPE_MOUNTAIN
+            bool "MOUNTAIN (blue bezel, badge v2.5)"
+    endchoice
+
+endmenu

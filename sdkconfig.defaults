@@ -1,0 +1,79 @@
+# WHY2025 badge demo — shared defaults for all board variants.
+# Values marked "(BadgeVMS)" are proven-on-hardware settings taken from the
+# official badge firmware.
+
+CONFIG_IDF_TARGET="esp32p4"
+
+# The badge's P4 is silicon revision v1.0 (IDF 5.5 defaults to min v3.1, and
+# rev <3.0 support is gated behind an extra option)
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
+CONFIG_ESP32P4_REV_MIN_100=y
+
+# Flash / partitions
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# PSRAM: in-package, 200 MHz needs the 128-byte L2 cache line (BadgeVMS).
+# Note: BadgeVMS also raises the PSRAM rail to 1.9 V, but IDF 5.5.4 removed
+# that option (the PSRAM voltage choice now offers 1.8 V only), so the rail is
+# 1.8 V here. One transient "SPI SRAM memory test fail" was seen once, during a
+# USB re-plug; 9/9 clean boots since. If it ever recurs persistently, drop to
+# CONFIG_SPIRAM_SPEED_80M (the only lower option besides 20M).
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_SPEED_200M=y
+CONFIG_CACHE_L2_CACHE_256KB=y
+CONFIG_CACHE_L2_CACHE_LINE_128B=y
+
+# Display path. BadgeVMS sets CONFIG_LCD_DSI_ISR_IRAM_SAFE and
+# CONFIG_DMA2D_ISR_IRAM_SAFE, but BOTH must stay OFF here: with esp_lvgl_port
+# the panel event callbacks are not in IRAM, so LCD_DSI_ISR_IRAM_SAFE breaks
+# callback registration, and DMA2D_ISR_IRAM_SAFE (without LCD_DSI_ISR_IRAM_SAFE)
+# makes DMA2D reject esp_lcd's on_job_picked callback — every DPI draw_bitmap
+# then fails and the screen stays black.
+CONFIG_DMA2D_OPERATION_FUNC_IN_IRAM=y
+
+# Power: badge brownout threshold (BadgeVMS)
+CONFIG_ESP_BROWNOUT_DET_LVL_SEL_5=y
+
+# esp-hosted SDIO link to the ESP32-C6 (BadgeVMS pin block)
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_CMD_SLOT_1=33
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_CLK_SLOT_1=32
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_D0_SLOT_1=28
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_D1_4BIT_BUS_SLOT_1=31
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_D2_4BIT_BUS_SLOT_1=30
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_D3_4BIT_BUS_SLOT_1=29
+CONFIG_ESP_HOSTED_SDIO_GPIO_RESET_SLAVE=13
+
+# BLE: NimBLE host on the P4, controller on the C6 via esp-hosted vHCI.
+# The UART transport (NimBLE's default with the controller disabled) must be
+# switched off or it hijacks GPIO4/5 and the hosted-vHCI option stays hidden.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_CONTROLLER_DISABLED=y
+# CONFIG_BT_NIMBLE_TRANSPORT_UART is not set
+CONFIG_ESP_HOSTED_ENABLE_BT_NIMBLE=y
+CONFIG_ESP_HOSTED_NIMBLE_HCI_VHCI=y
+
+# Rotate the display with the PPA hardware accelerator instead of the CPU.
+# The panel's scan orientation is 90 deg off and it ignores MADCTL in video
+# mode, so the correction has to happen on the host side (board_display.c).
+CONFIG_LVGL_PORT_ENABLE_PPA=y
+
+# LVGL: readable fonts on the 720x720 panel
+CONFIG_LV_FONT_MONTSERRAT_16=y
+CONFIG_LV_FONT_MONTSERRAT_20=y
+CONFIG_LV_FONT_MONTSERRAT_28=y
+CONFIG_LV_FONT_DEFAULT_MONTSERRAT_20=y
+
+# Camera: esp_video pipeline with the ISP controller (IPA auto exposure /
+# white balance driving the IMX219 via components/cam_imx219)
+CONFIG_ESP_VIDEO_ENABLE_MIPI_CSI_VIDEO_DEVICE=y
+CONFIG_ESP_VIDEO_ENABLE_ISP_VIDEO_DEVICE=y
+CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER=y
+
+# General
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+CONFIG_FATFS_LFN_HEAP=y
+CONFIG_LWIP_LOCAL_HOSTNAME="why2025-demo"

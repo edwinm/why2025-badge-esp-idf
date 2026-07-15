@@ -1,0 +1,2 @@
+# Badge v2.1 — BONO panel (black bezel). This is the default variant.
+CONFIG_BADGE_SCREEN_TYPE_BONO=y

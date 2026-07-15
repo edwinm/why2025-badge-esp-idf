@@ -1,0 +1,25 @@
+idf_component_register(
+    SRCS
+        "app_main.c"
+        "ui.c"
+        "keyboard_input.c"
+        "sd_app.c"
+        "audio_app.c"
+        "ledvib_app.c"
+        "wifi_app.c"
+        "ble_app.c"
+        "sensors_app.c"
+        "camera_app.c"
+    INCLUDE_DIRS "."
+    REQUIRES
+        board
+        esp_timer
+        nvs_flash
+        esp_wifi
+        esp_netif
+        esp_event
+        bt
+        esp_driver_ppa
+        esp_driver_jpeg
+        cam_imx219
+)

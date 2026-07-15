@@ -1,0 +1,25 @@
+idf_component_register(
+    SRCS
+        "board_c6.c"
+        "board_i2c.c"
+        "board_display.c"
+        "board_keyboard.c"
+        "board_sdcard.c"
+        "board_audio.c"
+        "board_leds.c"
+        "board_vibra.c"
+        "board_sensors.c"
+    INCLUDE_DIRS "include"
+    REQUIRES
+        driver
+        esp_lcd
+        esp_driver_i2c
+        esp_driver_i2s
+        esp_driver_sdmmc
+        sdmmc
+        fatfs
+        esp_mm
+        bmi270
+        bme690
+        esp_lcd_st7703
+)
