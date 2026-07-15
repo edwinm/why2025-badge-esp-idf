@@ -80,8 +80,40 @@ The C6 also owns things the P4 cannot control:
 - **Display + keyboard backlights** (LEDC PWM on C6 GPIO15/GPIO10, fixed
   duty at C6 boot). If the screen stays dark, the C6 isn't running — not a
   display bug.
-- **LoRa (RA-01H)** — wired to C6 GPIOs only. Not reachable from this demo
-  (would need custom C6 firmware).
+- **LoRa (Ai-Thinker Ra-01H, SX1276 @ 868/915 MHz)** — SPI
+  (SCK/MISO/MOSI/NSS/RESET/DIO0) to **C6 GPIOs only**; the nets never leave
+  `connectivity.kicad_sch`, so the P4 has no path to the radio at all. Using it
+  needs custom C6 firmware (see below).
+
+### The C6 firmware is *not* a stock esp-hosted slave
+
+Worth knowing before you consider reflashing it. BadgeVMS builds the slave from
+upstream sources (hence the generic-looking `network_adapter.bin` name), but
+patches the badge's backlights straight into `app_main()`, before anything else
+runs — from
+[`connectivity_esp_hosted/slave/main/app_main.c`](https://gitlab.com/why2025/team-badge/firmware/-/blob/main/connectivity_esp_hosted/slave/main/app_main.c):
+
+```c
+// added to put display backlight (GPIO_NUM_15) and keyboard backlight (GPIO_NUM_10) PWM on
+configure_pwm_timer(LEDC_TIMER_0);
+configure_pwm(15, LEDC_CHANNEL_0, LEDC_TIMER_0);
+set_pwm_duty_cycle(LEDC_CHANNEL_0, 10);   // display, 10 %
+configure_pwm(10, LEDC_CHANNEL_1, LEDC_TIMER_0);
+set_pwm_duty_cycle(LEDC_CHANNEL_1, 10);   // keyboard
+```
+
+`configure_pwm()` starts each channel at `.duty = 0`, so **a stock esp-hosted
+slave leaves both backlights dark** — flashing one onto the C6 gives you a black
+screen that no P4-side change can fix. The 25 kHz carrier is deliberate ("Set
+well above hearing frequency"), and `set_pwm_duty_cycle()` clamps to
+`[0, 10..80] %`. This is also why the panel looks dim: 10 % is the shipped duty.
+
+The upside: it is only ~15 lines, it is GPL-3.0-or-later like this project, and
+the slave is buildable from source — so custom C6 firmware (e.g. to reach the
+LoRa radio, trading away WiFi/BLE) should fork that tree and **keep this block**
+rather than start from scratch. Any such firmware must also stay
+protocol-compatible with whatever `espressif/esp_hosted` the host pins, or drop
+esp-hosted entirely and talk to the P4 over the C6 UART (P4 GPIO15/16).
 
 At boot the app **hard-resets the C6** (EN low pulse on GPIO12): without
 this, the esp-hosted handshake is unreliable because the slave can be stuck
@@ -97,10 +129,12 @@ keyboard init (see `app_main.c` ordering).
 
 If the handshake fails persistently ("Not able to connect with ESP-Hosted
 slave device" in the monitor), the C6 firmware needs reflashing with a
-2.0.17-era esp-hosted slave, e.g. the one built by the BadgeVMS project
-(`network_adapter.bin`). Two options: flash the C6 directly over USB (the
-badge's USB mux can route USB to the C6), or restore BadgeVMS on the P4 —
-it auto-flashes its bundled C6 firmware over UART at boot.
+2.0.17-era esp-hosted slave — specifically **BadgeVMS's build**
+(`network_adapter.bin`), *not* a stock upstream one: as above, upstream leaves
+the backlights dark, so you would trade a radio fault for a black screen. Two
+options: flash the C6 directly over USB (the badge's USB mux can route USB to
+the C6), or restore BadgeVMS on the P4 — it auto-flashes its bundled C6
+firmware over UART at boot.
 
 ## Driver / design decisions
 
@@ -209,8 +243,12 @@ it auto-flashes its bundled C6 firmware over UART at boot.
 - `ldo: The voltage value 0 is out of the recommended range` warning during
   SD init is cosmetic (driver sequencing; the LDO comes up fine).
 - The keyboard poll starts *after* the C6 reset because GPIO12 resets both.
-- The display backlight brightness is fixed by the C6 firmware (~10 % duty);
-  the P4 cannot change it.
+- The display backlight is fixed at **10 % duty** by the C6 firmware and the P4
+  cannot change it — the PWM pin is a C6 GPIO and `BL_PWM` is not routed to the
+  P4 at all, so it cannot even be *read* back. That is why the panel looks dim;
+  it is not a display fault. Verified in the BadgeVMS slave source, not inferred
+  — see "The C6 firmware is *not* a stock esp-hosted slave" above. (The badge
+  also has no ambient-light sensor, so brightness is unmeasurable in software.)
 - Badge navigation: **circle** = next tab, **square** = previous tab,
   tab/arrows move focus, enter activates. Each tab owns its **own focus group**
   (`ui_group()` returns the group of the tab being built) and `ui_add_tab()`
@@ -286,19 +324,21 @@ Verified on hardware (badge v2.1, BONO panel), via serial log and on-screen:
   render real numbers and track movement (`z -0.97 g` flat = gravity). Note the
   BME690 reads a few degrees high — its gas-sensor heater warms the die, which
   is normal for this part, not a scaling bug.
-- BMI270 + BME690 init OK, WS2812 + vibration motor + I²S audio init OK
+- **Audio**: tones/melody audible from the MAX98357A speaker (I²S)
+- **Vibration motor**: haptic pulse confirmed by feel
+- **microSD**: card mounts and the tab's info / listing / write+readback all
+  work — SDHC, 15361 MB, 4-bit bus @ 20 MHz (`Name: CBADS` in the boot log)
 - PSRAM 32 MB @ 200 MHz, memory test clean over 9 consecutive boots
 - Both panel variants (`v21`, `v25`) build clean
 
-**Not yet verified end-to-end** (needs hardware that wasn't attached):
+**Not yet verified end-to-end:**
 
 - WiFi **connect** + SNTP: scanning and AP selection work, but joining a network
   (password typed on the badge keyboard) has not been run through.
-- Audio tones, LED animations, vibration pulse, live sensor readouts
-  (initialize cleanly; not confirmed by ear/eye)
+- LED animations: the WS2812 chain initializes cleanly, but the animations have
+  not been confirmed by eye.
 - Camera: **removed** — the connector is mis-wired (see the camera erratum).
   Proven unusable with a real RPi Camera v2 on two badges.
-- SD card: no card was inserted, so mount/read/write is unproven.
 
 ## Restoring BadgeVMS
 
