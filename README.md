@@ -200,6 +200,16 @@ it auto-flashes its bundled C6 firmware over UART at boot.
   off-screen tab is harmless, so it can look input-dependent.
   `CONFIG_LV_USE_LOG=y` at WARN is kept on precisely because this class of
   failure is invisible without it.
+- **`%f` in `lv_label_set_text_fmt()` needs `CONFIG_LV_USE_CLIB_SPRINTF`**.
+  LVGL's built-in printf compiles out every float conversion unless
+  `LV_USE_FLOAT` is on (`PRINTF_DISABLE_SUPPORT_FLOAT` in
+  `lv_sprintf_builtin.c`), and an unknown conversion silently falls through and
+  prints the bare letter — so `"temperature %.1f C"` renders as
+  `temperature f C`, and `"x %+.2f g"` as `x f g`. It looks like the *sensor*
+  is broken, not the format string. The fix is the CLIB sprintf (IDF builds
+  with full newlib formatting; `NEWLIB_NANO_FORMAT` is off), not
+  `LV_USE_FLOAT=y` — that would also switch `lv_value_precise_t` to float and
+  change LVGL's geometry math.
 - **Silicon revision**: badges use ESP32-P4 rev v1.0; binaries built with
   default IDF settings (rev ≥3.1) will not flash (see above).
 - `esp_lcd_panel_swap_xy ... not supported` error at boot is cosmetic
@@ -243,6 +253,10 @@ Verified on hardware (badge v2.1, BONO panel), via serial log and on-screen:
   above: LVGL calls from the radio callbacks' small-stack tasks, the LVGL
   draw-layer OOM hang, and the per-tab focus group.
 - Tab navigation + focus from the badge keyboard (circle/square, arrows, enter)
+- **Sensors tab live values**: BMI270 accel/gyro and BME690 temp/RH/pressure/gas
+  render real numbers and track movement (`z -0.97 g` flat = gravity). Note the
+  BME690 reads a few degrees high — its gas-sensor heater warms the die, which
+  is normal for this part, not a scaling bug.
 - BMI270 + BME690 init OK, WS2812 + vibration motor + I²S audio init OK
 - PSRAM 32 MB @ 200 MHz, memory test clean over 9 consecutive boots
 - Both panel variants (`v21`, `v25`) build clean

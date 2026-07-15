@@ -97,6 +97,16 @@ CONFIG_LWIP_LOCAL_HOSTNAME="why2025-demo"
 # PSRAM. Do not go back to the built-in pool without sizing it for the layers.
 CONFIG_LV_USE_CLIB_MALLOC=y
 
+# LVGL sprintf: use the C library vsnprintf too. LVGL's built-in printf compiles
+# out all float conversions unless LV_USE_FLOAT is on (see
+# PRINTF_DISABLE_SUPPORT_FLOAT in lv_sprintf_builtin.c), and it fails silently:
+# an unknown conversion falls through and prints the bare letter, so
+# lv_label_set_text_fmt("%.1f C", 21.4) renders as "f C" with no warning. IDF
+# builds with full newlib formatting here (NEWLIB_NANO_FORMAT is off), so the
+# CLIB version handles %f. Preferred over LV_USE_FLOAT=y, which would also
+# switch lv_value_precise_t to float and change LVGL's geometry math.
+CONFIG_LV_USE_CLIB_SPRINTF=y
+
 # LVGL's own log at WARN. Off by default upstream, kept on here because LVGL
 # reports resource failures *only* this way and then carries on: the draw-layer
 # OOM above is a silent infinite retry with no crash and no error return. WARN
