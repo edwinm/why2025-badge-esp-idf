@@ -9,7 +9,6 @@ idf_component_register(
         "wifi_app.c"
         "ble_app.c"
         "sensors_app.c"
-        "camera_app.c"
     INCLUDE_DIRS "."
     REQUIRES
         board
@@ -19,7 +18,4 @@ idf_component_register(
         esp_netif
         esp_event
         bt
-        esp_driver_ppa
-        esp_driver_jpeg
-        cam_imx219
 )

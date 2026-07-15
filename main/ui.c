@@ -140,7 +140,6 @@ static void create_about_tab(lv_obj_t *parent)
         "  - 720x720 ST7703 MIPI-DSI display\n"
         "  - TCA8418 keyboard matrix\n"
         "  - WiFi + BLE via ESP32-C6 (esp-hosted/SDIO)\n"
-        "  - IMX219 camera (MIPI-CSI)\n"
         "  - microSD (SDMMC)\n"
         "  - MAX98357A speaker (I2S)\n"
         "  - BMI270 IMU + BME690 environmental sensor\n"

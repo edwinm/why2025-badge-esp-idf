@@ -66,12 +66,6 @@ CONFIG_LV_FONT_MONTSERRAT_20=y
 CONFIG_LV_FONT_MONTSERRAT_28=y
 CONFIG_LV_FONT_DEFAULT_MONTSERRAT_20=y
 
-# Camera: esp_video pipeline with the ISP controller (IPA auto exposure /
-# white balance driving the IMX219 via components/cam_imx219)
-CONFIG_ESP_VIDEO_ENABLE_MIPI_CSI_VIDEO_DEVICE=y
-CONFIG_ESP_VIDEO_ENABLE_ISP_VIDEO_DEVICE=y
-CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER=y
-
 # General
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
@@ -86,9 +80,10 @@ CONFIG_LWIP_LOCAL_HOSTNAME="why2025-demo"
 
 # LVGL heap: use the C library allocator (the ESP-IDF heap) instead of LVGL's
 # built-in one. The built-in allocator is a fixed-size static pool
-# (LV_MEM_SIZE, 64 kB by default) and this UI does not fit in it: nine tabs of
-# widgets leave ~27 kB free, while drawing a scrollable list needs a ~27 kB
-# draw-layer chunk. The allocation then fails by a few hundred bytes and
+# (LV_MEM_SIZE, 64 kB by default) and this UI does not fit in it: measured with
+# the tabs of the time, widgets left ~27 kB free while drawing a scrollable list
+# needed a ~27 kB draw-layer chunk. The allocation then failed by a few hundred
+# bytes and
 # lv_draw_layer_alloc_buf() only logs "Try later" and retries forever, so the
 # LVGL task spins inside lv_timer_handler() and the UI hangs with no crash
 # (the task WDT reports taskLVGL starving IDLE0). With the CLIB allocator LVGL

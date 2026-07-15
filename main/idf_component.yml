@@ -6,4 +6,3 @@ dependencies:
   # badge's ESP32-C6 (shipped with BadgeVMS).
   espressif/esp_hosted: "2.0.17"
   espressif/esp_wifi_remote: "^0.14.4"
-  espressif/esp_video: "*"

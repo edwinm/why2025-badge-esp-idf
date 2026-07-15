@@ -11,7 +11,6 @@ ESP32-C6 providing WiFi and BLE via esp-hosted.
 | Keys | TCA8418 keyboard | typing test, badge-symbol key indicators |
 | WiFi | ESP32-C6 (esp-hosted) | scan, connect (password via badge keyboard), SNTP |
 | BLE | ESP32-C6 (NimBLE over vHCI) | scan, list advertisers with name/RSSI |
-| Camera | IMX219 (MIPI-CSI) | live viewfinder, JPEG snapshot to SD |
 | SD | microSD (SDMMC) | card info, listing, write+readback test |
 | Audio | MAX98357A (I2S) | tones/melody, volume |
 | Sensors | BMI270 + BME690 | live IMU values + bubble level, temp/RH/pressure/gas |
@@ -54,11 +53,10 @@ official [BadgeVMS firmware](https://gitlab.com/why2025/team-badge/firmware).
 | Function | Pins / details |
 |---|---|
 | Display | ST7703 720×720, MIPI-DSI 2 lanes @ 1 Gbps, reset **GPIO17** (active high!), **BGR** color order, DSI PHY on internal LDO channel 3 @ 2.5 V |
-| I2C0 (shared) | SDA **18**, SCL **20**, 100 kHz — TCA8418 `0x34`, BMI270 `0x69`, BME690 `0x76`, IMX219 SCCB `0x10` |
+| I2C0 (shared) | SDA **18**, SCL **20**, 100 kHz — TCA8418 `0x34`, BMI270 `0x69`, BME690 `0x76` (camera SCCB is also on this bus but unusable — see the camera erratum) |
 | Keyboard | TCA8418, 8×10 matrix; INT is *not* routed to the P4 → 30 ms FIFO polling |
 | microSD | SDMMC slot 0 4-bit: CLK 43, CMD 44, D0-3 39/40/41/42; card power from internal LDO channel 4 |
 | Audio | MAX98357A I2S: BCLK **26**, WS **25**, DIN **27**, SD_MODE **24** (schematic net names are rotated one position — these are the electrically verified pins) |
-| Camera | MIPI-CSI 2 lanes; reset (XCLR) **GPIO4**, strobe GPIO6; module supplies its own 24 MHz clock |
 | LEDs | 10× WS2812B chained on **GPIO10** (6 carrier + 4 front panel), RMT driver |
 | Vibration motor | **GPIO8**, LEDC PWM @ 20 kHz |
 | C6 link (esp-hosted) | SDIO: CLK 32, CMD 33, D0 28, D1 31, D2 30, D3 29 |
@@ -115,21 +113,15 @@ it auto-flashes its bundled C6 firmware over UART at boot.
 - **Own minimal TCA8418 driver** (`components/board/board_keyboard.c`)
   instead of the `atanisoft/esp_tca8418` registry component: that component
   creates its own legacy-driver I2C bus, which cannot coexist with the
-  new-driver `i2c_master` bus shared by the sensors and the camera SCCB.
+  new-driver `i2c_master` bus shared by the sensors.
 - **Bosch SensorAPI cores vendored** (`components/bmi270`, `components/bme690`,
   BSD-3-Clause) with our own I2C callbacks, for the same shared-bus reason.
   The BMI270 uploads an ~8 KB config blob at init (~1 s at 100 kHz).
-- **`components/cam_imx219`** — a from-scratch `esp_cam_sensor` driver for
-  the Sony IMX219 (RPi Camera v2 class modules): upstream esp_cam_sensor has
-  no IMX219 support. Register sequences ported from the Linux kernel driver;
-  modes: 1640×1232 2×2-binned @30fps (default, full FOV) and 1920×1080 crop
-  @30fps, RAW10 2-lane. Auto exposure/white balance run in esp_video's ISP
-  pipeline controller using `cfg/imx219_default.json` (adapted from the
-  OV5647 tuning; regenerate the gain map with
-  `python3 tools/gen_gain_map.py > private_include/imx219_gain_map.h`).
-- Camera pipeline: esp_video **V4L2** capture → P4 ISP (RAW10→RGB565) →
-  **PPA** center-crop + scale → LVGL canvas. Snapshot = hardware **JPEG**
-  encoder → `/sd/DCIM/IMG_xxxx.JPG`.
+- **There is no camera support** — the badge's camera connector is mis-wired
+  and no MIPI camera can work on it. See the camera erratum below. The Camera
+  tab, the `cam_imx219` sensor driver and the esp_video dependency were removed
+  once this was proven on hardware; recover them from git history
+  (`git log -- components/cam_imx219`) if a fixed board revision appears.
 - **Display rotation is done by the PPA, not the panel or the CPU.** The
   panel's scan orientation is 90° off from the badge's "up". The panel
   **ignores MADCTL (0x36) in DSI video mode** — MV/MX/MY have no effect on the
@@ -147,7 +139,7 @@ it auto-flashes its bundled C6 firmware over UART at boot.
 - BLE = NimBLE host on the P4 with **vHCI over esp-hosted**; NimBLE's
   default UART HCI transport must be disabled
   (`# CONFIG_BT_NIMBLE_TRANSPORT_UART is not set`) or it silently grabs
-  GPIO4/5 (GPIO4 is the camera reset!) and the vHCI option disappears.
+  GPIO4/5 and the vHCI option disappears.
 - ESP-IDF pinned to **5.5.x**, not 6.x: the compatibility anchor is the
   esp-hosted 2.0.17 slave already on the badge's C6.
 
@@ -229,8 +221,45 @@ it auto-flashes its bundled C6 firmware over UART at boot.
   also clears `LV_OBJ_FLAG_SCROLL_ON_FOCUS`. Also note `lv_tabview_set_active()`
   does **not** send `LV_EVENT_VALUE_CHANGED` (only tab-bar clicks and swipes
   do), so `badge_key_cb()` moves the focus across itself.
-- Camera must be an IMX219 module (e.g. Raspberry Pi Camera v2). If none is
-  connected the Camera tab reports it and everything else keeps working.
+- **Camera erratum: `J6` is mis-wired — no MIPI camera can work on this badge
+  revision.** Every *signal pair* on the camera connector is transposed with
+  respect to the Raspberry Pi CSI pinout, while GND (1, 4, 7, 10) and +3V3 (15)
+  — which have no partner to swap with — are correct:
+
+  | Pin | Badge `J6` | RPi camera |
+  |---|---|---|
+  | 2 / 3 | `CSI.DATA0+` / `CSI.DATA0-` | D0_**N** / D0_**P** |
+  | 5 / 6 | `CSI.DATA1+` / `CSI.DATA1-` | D1_**N** / D1_**P** |
+  | 8 / 9 | `CSI.CLK+` / `CSI.CLK-` | CK_**N** / CK_**P** |
+  | 11 / 12 | `CSI.RESET` / `CSI.STROBE` | CAM_IO0 / CAM_IO1 (XCLR) |
+  | 13 / 14 | `I2C.SDA` / `I2C.SCL` | **SCL** / **SDA** |
+
+  Proven on hardware with an official RPi Camera v2 (silkscreen "Camera V2.1",
+  IMX219): with the normal pin map the sensor never ACKs at any address on the
+  bus; swapping `BOARD_I2C_SDA`/`BOARD_I2C_SCL` in firmware makes it answer at
+  `0x10` and report `pid=0x219` — and simultaneously silences the TCA8418,
+  BMI270 and BME690, which are wired the normal way round on the *same two
+  wires*. That complementary result is the proof. The `+`/`-` net names mean
+  what they say: `CSI.DATA0+` was traced through the M2 sheet to the P4's
+  `CSI_DATAP0` ball.
+
+  Consequences, neither of which has a software fix:
+  - **The CSI lanes cannot be corrected.** Inverted D-PHY P/N breaks low-power
+    state signalling, so the receiver never detects start-of-transmission and no
+    frame ever arrives (`VIDIOC_DQBUF` blocks forever on frame #0, with the
+    sensor otherwise configured and streaming). The P4 exposes no lane-polarity
+    inversion — `esp_cam_ctlr_csi.h` has only `byte_swap_en`, which is byte
+    ordering, not polarity.
+  - **Even the I2C swap is mutually exclusive** with the keyboard/IMU/env
+    sensor, since the camera's data line *is* their clock line.
+
+  Only a hardware rework (crossing the three differential pairs and SDA/SCL)
+  would make a camera usable. Do not spend time on the ribbon: module, cable and
+  orientation were all verified good, and both badges behave identically.
+
+  For the record, `cam_imx219` itself worked: it detected the sensor, negotiated
+  `MIPI_2lane_24Minput_RAW10_1640x1232_binned_30fps` and brought up the ISP with
+  gain/exposure controls. Only the wiring is at fault.
 - **Diagnosing the keyboard**: the Keys tab prints the raw TCA8418 key number
   for every event. A key that shows *nothing at all* never reached the
   controller — that is wiring/ribbon (the keyboard is a separate board on a
@@ -267,9 +296,8 @@ Verified on hardware (badge v2.1, BONO panel), via serial log and on-screen:
   (password typed on the badge keyboard) has not been run through.
 - Audio tones, LED animations, vibration pulse, live sensor readouts
   (initialize cleanly; not confirmed by ear/eye)
-- Camera viewfinder + JPEG snapshot: **no IMX219 module was attached**, so the
-  `cam_imx219` driver is unproven on real silicon. The sensor does not ACK on
-  I²C `0x10` without a module, and the tab degrades gracefully.
+- Camera: **removed** — the connector is mis-wired (see the camera erratum).
+  Proven unusable with a real RPi Camera v2 on two badges.
 - SD card: no card was inserted, so mount/read/write is unproven.
 
 ## Restoring BadgeVMS
@@ -285,7 +313,6 @@ cd firmware && idf.py build flash   # needs ESP-IDF 5.5
 ## Licensing
 
 GPL-3.0-or-later (see `LICENSE`). The ST7703 panel init tables and the
-keyboard layout are derived from BadgeVMS (GPL-3.0-or-later); the IMX219
-register sequences derive from the Linux kernel driver (GPL-2.0). Vendored
+keyboard layout are derived from BadgeVMS (GPL-3.0-or-later). Vendored
 Bosch SensorAPI cores are BSD-3-Clause; registry-managed components keep
 their own licenses.

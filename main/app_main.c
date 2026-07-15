@@ -5,7 +5,6 @@
 #include "audio_app.h"
 #include "ble_app.h"
 #include "board.h"
-#include "camera_app.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
@@ -25,7 +24,6 @@ static void i2c_scan_log(void)
         uint8_t addr;
         const char *name;
     } devices[] = {
-        {BOARD_I2C_ADDR_IMX219, "IMX219 camera"},
         {BOARD_I2C_ADDR_TCA8418, "TCA8418 keyboard"},
         {BOARD_I2C_ADDR_BMI270, "BMI270 IMU"},
         {BOARD_I2C_ADDR_BME690, "BME690 env sensor"},
@@ -109,7 +107,6 @@ void app_main(void)
     ui_init(keypad);
     wifi_app_create_tab();
     ble_app_create_tab();
-    camera_app_create_tab();
     sd_app_create_tab();
     audio_app_create_tab();
     sensors_app_create_tab();
@@ -120,7 +117,6 @@ void app_main(void)
     /* After the UI is on screen: the esp-hosted handshake can take a moment */
     wifi_app_start();
     ble_app_start(); /* needs the esp-hosted transport from wifi_app_start */
-    camera_app_start();
 
     ESP_LOGI(TAG, "demo up");
 }

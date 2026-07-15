@@ -23,8 +23,9 @@ extern "C" {
 
 /* --- Pin map (ESP32-P4 GPIO numbers) ------------------------------------ */
 
-/* Main I2C bus, shared by TCA8418 (0x34), BMI270 (0x69), BME690 (0x76) and
- * the camera SCCB (IMX219, 0x10). */
+/* Main I2C bus, shared by TCA8418 (0x34), BMI270 (0x69) and BME690 (0x76).
+ * The camera SCCB also hangs off this bus, but with SDA/SCL transposed at J6 —
+ * it cannot coexist with these devices. See the camera erratum in README.md. */
 #define BOARD_I2C_SDA        18
 #define BOARD_I2C_SCL        20
 #define BOARD_I2C_FREQ_HZ    100000
@@ -32,7 +33,6 @@ extern "C" {
 #define BOARD_I2C_ADDR_TCA8418  0x34
 #define BOARD_I2C_ADDR_BMI270   0x69
 #define BOARD_I2C_ADDR_BME690   0x76
-#define BOARD_I2C_ADDR_IMX219   0x10
 
 /* Display: 720x720 ST7703, MIPI-DSI 2 lanes @ 1 Gbps. Reset is active HIGH.
  * The backlight is NOT controllable from the P4 — the ESP32-C6 enables it
@@ -40,10 +40,6 @@ extern "C" {
 #define BOARD_LCD_H_RES      720
 #define BOARD_LCD_V_RES      720
 #define BOARD_LCD_GPIO_RST   17
-
-/* Camera (MIPI-CSI 2 lanes) control pins */
-#define BOARD_CAM_GPIO_RESET  4
-#define BOARD_CAM_GPIO_STROBE 6
 
 /* SD card: SDMMC slot 0, 4-bit, powered from on-chip LDO channel 4 */
 #define BOARD_SD_GPIO_CLK    43
