@@ -75,5 +75,32 @@ CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER=y
 # General
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+# Keep ESP_LOGD compiled in (output stays at INFO). Without this the maximum
+# level follows the default level and every ESP_LOGD is compiled out, so the
+# runtime opt-ins the README documents — notably
+# esp_log_level_set("board_kbd", ESP_LOG_DEBUG) to dump raw TCA8418 key
+# numbers when diagnosing a dead key — silently do nothing.
+CONFIG_LOG_MAXIMUM_LEVEL_DEBUG=y
 CONFIG_FATFS_LFN_HEAP=y
 CONFIG_LWIP_LOCAL_HOSTNAME="why2025-demo"
+
+# LVGL heap: use the C library allocator (the ESP-IDF heap) instead of LVGL's
+# built-in one. The built-in allocator is a fixed-size static pool
+# (LV_MEM_SIZE, 64 kB by default) and this UI does not fit in it: nine tabs of
+# widgets leave ~27 kB free, while drawing a scrollable list needs a ~27 kB
+# draw-layer chunk. The allocation then fails by a few hundred bytes and
+# lv_draw_layer_alloc_buf() only logs "Try later" and retries forever, so the
+# LVGL task spins inside lv_timer_handler() and the UI hangs with no crash
+# (the task WDT reports taskLVGL starving IDLE0). With the CLIB allocator LVGL
+# uses the real heap: small widget allocations stay in internal RAM
+# (SPIRAM_MALLOC_ALWAYSINTERNAL) and big layer buffers come from the 32 MB of
+# PSRAM. Do not go back to the built-in pool without sizing it for the layers.
+CONFIG_LV_USE_CLIB_MALLOC=y
+
+# LVGL's own log at WARN. Off by default upstream, kept on here because LVGL
+# reports resource failures *only* this way and then carries on: the draw-layer
+# OOM above is a silent infinite retry with no crash and no error return. WARN
+# prints nothing unless something is actually wrong, so it costs nothing at rest.
+CONFIG_LV_USE_LOG=y
+CONFIG_LV_LOG_LEVEL_WARN=y
+CONFIG_LV_LOG_PRINTF=y

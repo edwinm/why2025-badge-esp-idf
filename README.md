@@ -169,6 +169,37 @@ it auto-flashes its bundled C6 firmware over UART at boot.
   Useful bisect trick if the screen is ever black again:
   `esp_lcd_dpi_panel_set_pattern()` splits "link/PHY dead" from
   "framebuffer/LVGL bug" in one boot.
+- **Never call LVGL from a WiFi/BLE callback.** Those callbacks do not run on
+  the LVGL task, and the tasks they *do* run on have stacks far too small for
+  LVGL's widget code: the NimBLE GAP callback runs on `nimble_host`
+  (`CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE`, 4 kB, and at priority 21 — above
+  the LVGL task), and the `WIFI_EVENT`/`IP_EVENT` handlers run on `sys_evt`
+  (`CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE`, 2304 B by default). Building a
+  list from there overflows the stack and panics; on screen this looks like the
+  display **turning a flat colour and the badge rebooting** — the DSI panel
+  keeps scanning a framebuffer nobody updates while the P4 resets. Taking
+  `lvgl_port_lock()` does *not* make it safe; the lock is not the problem, the
+  stack is. `wifi_app.c` and `ble_app.c` therefore only write a snapshot under a
+  `portMUX` critical section, and an `lv_timer` renders it on the LVGL task —
+  the same split `sensors_app.c` uses for the blocking I²C reads. This also
+  keeps the BLE scan from rebuilding the whole list once per advertisement
+  packet.
+- **LVGL must not use its built-in allocator on this UI** (see
+  `CONFIG_LV_USE_CLIB_MALLOC` in `sdkconfig.defaults`). The built-in allocator
+  is a fixed static pool of `LV_MEM_SIZE` (64 kB default) that must hold both
+  the widgets *and* LVGL's draw layers. Nine tabs of widgets use ~56 % of it,
+  and drawing a scrollable list needs a ~27 kB layer chunk that then fails to
+  allocate by a few hundred bytes. The failure mode is vicious:
+  `lv_draw_layer_alloc_buf()` does not error out, it logs *"Try later"* and
+  retries forever, so `lv_timer_handler()` never returns. There is **no crash
+  and no reboot** — the UI simply freezes on the last frame it managed to draw
+  and input dies, which reads like "my widget doesn't render" rather than an
+  out-of-memory bug. The tell is the task WDT reporting `taskLVGL` starving
+  `IDLE0` while the PC sits in `lv_tlsf.c` / `draw_buf_malloc`. Note the hang
+  needs the widget to be **drawn**, not merely built: the same list built on an
+  off-screen tab is harmless, so it can look input-dependent.
+  `CONFIG_LV_USE_LOG=y` at WARN is kept on precisely because this class of
+  failure is invisible without it.
 - **Silicon revision**: badges use ESP32-P4 rev v1.0; binaries built with
   default IDF settings (rev ≥3.1) will not flash (see above).
 - `esp_lcd_panel_swap_xy ... not supported` error at boot is cosmetic
@@ -179,7 +210,15 @@ it auto-flashes its bundled C6 firmware over UART at boot.
 - The display backlight brightness is fixed by the C6 firmware (~10 % duty);
   the P4 cannot change it.
 - Badge navigation: **circle** = next tab, **square** = previous tab,
-  tab/arrows move focus, enter activates.
+  tab/arrows move focus, enter activates. Each tab owns its **own focus group**
+  (`ui_group()` returns the group of the tab being built) and `ui_add_tab()`
+  focuses the first widget of the visible tab. A single shared group does not
+  work: `lv_tabview` switches tabs by *scrolling*, never setting
+  `LV_OBJ_FLAG_HIDDEN`, so `lv_group`'s hidden-skip never kicks in and focus
+  walks onto widgets of scrolled-away tabs — invisibly, because the tabview
+  also clears `LV_OBJ_FLAG_SCROLL_ON_FOCUS`. Also note `lv_tabview_set_active()`
+  does **not** send `LV_EVENT_VALUE_CHANGED` (only tab-bar clicks and swipes
+  do), so `badge_key_cb()` moves the focus across itself.
 - Camera must be an IMX219 module (e.g. Raspberry Pi Camera v2). If none is
   connected the Camera tab reports it and everything else keeps working.
 - **Diagnosing the keyboard**: the Keys tab prints the raw TCA8418 key number
@@ -198,16 +237,20 @@ Verified on hardware (badge v2.1, BONO panel), via serial log and on-screen:
 - I²C bus scan: TCA8418 `0x34`, BMI270 `0x69`, BME690 `0x76` all respond
 - esp-hosted SDIO link to the C6 (`Received INIT event`, capabilities `0xd`)
 - NimBLE host syncs with the C6 controller over vHCI (`NimBLE host synced`)
+- **WiFi scan and BLE scan, end-to-end**: both list real results on screen,
+  driven from the badge keyboard. Serial log clean (0 task-WDT triggers, 0 LVGL
+  warnings). Getting here took three separate fixes, each documented as a gotcha
+  above: LVGL calls from the radio callbacks' small-stack tasks, the LVGL
+  draw-layer OOM hang, and the per-tab focus group.
+- Tab navigation + focus from the badge keyboard (circle/square, arrows, enter)
 - BMI270 + BME690 init OK, WS2812 + vibration motor + I²S audio init OK
 - PSRAM 32 MB @ 200 MHz, memory test clean over 9 consecutive boots
 - Both panel variants (`v21`, `v25`) build clean
 
-**Not yet verified end-to-end** (needs a working keyboard to drive the UI, and
-hardware that wasn't attached):
+**Not yet verified end-to-end** (needs hardware that wasn't attached):
 
-- WiFi scan/connect and BLE scan *results* (the links come up, but the buttons
-  could not be activated — the badge keyboard is partially unresponsive, which
-  looks like a ribbon/seating issue on this unit)
+- WiFi **connect** + SNTP: scanning and AP selection work, but joining a network
+  (password typed on the badge keyboard) has not been run through.
 - Audio tones, LED animations, vibration pulse, live sensor readouts
   (initialize cleanly; not confirmed by ear/eye)
 - Camera viewfinder + JPEG snapshot: **no IMX219 module was attached**, so the

@@ -14,7 +14,13 @@ extern "C" {
  * by the caller). The keypad indev group must exist first. */
 void ui_init(lv_indev_t *keypad_indev);
 
-/* The group widgets get added to; feature tabs use it for focusables. */
+/* Focus group of the most recently added tab. Each tab gets its own group so
+ * that arrow/tab keys only reach widgets on the tab you are looking at (a
+ * single shared group lets focus wander onto scrolled-away tabs invisibly —
+ * lv_tabview hides nothing, it only scrolls). Call it right after ui_add_tab()
+ * while building your tab; if you add focusable widgets later (e.g. a scan
+ * result list), store the pointer — after construction this follows the
+ * *active* tab, which may not be yours. */
 lv_group_t *ui_group(void);
 
 /* Append a tab to the tabview and return its content object. Feature

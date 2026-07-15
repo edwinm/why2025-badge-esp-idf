@@ -13,9 +13,20 @@
 #include "keyboard_input.h"
 #include "lvgl.h"
 
+#define UI_MAX_TABS 12
+
 static lv_obj_t *s_tabview;
 static lv_obj_t *s_status_label;
-static lv_group_t *s_group;
+static lv_indev_t *s_keypad;
+
+/* One focus group per tab, so the keypad can only reach what is on screen. */
+typedef struct {
+    lv_obj_t *page;
+    lv_group_t *group;
+} ui_tab_t;
+static ui_tab_t s_tabs[UI_MAX_TABS];
+static uint32_t s_tab_count;
+static lv_group_t *s_build_group; /* group of the tab currently being built */
 
 /* --- keyboard test tab state --- */
 static lv_obj_t *s_kbd_log_label;
@@ -25,12 +36,46 @@ static char s_kbd_log[128];
 
 lv_group_t *ui_group(void)
 {
-    return s_group;
+    return s_build_group;
+}
+
+/* Point the keypad at the visible tab's group and focus its first widget, so
+ * "which tab am I on" and "what does enter press" never disagree. */
+static void focus_active_tab(void)
+{
+    uint32_t active = lv_tabview_get_tab_active(s_tabview);
+    if (active >= s_tab_count) {
+        return;
+    }
+    lv_group_t *g = s_tabs[active].group;
+    lv_group_set_default(g);
+    if (s_keypad) {
+        lv_indev_set_group(s_keypad, g);
+    }
+    if (lv_group_get_obj_count(g) > 0) {
+        lv_group_focus_obj(lv_group_get_obj_by_index(g, 0));
+    }
+}
+
+static void tab_changed_cb(lv_event_t *e)
+{
+    (void)e;
+    focus_active_tab();
 }
 
 lv_obj_t *ui_add_tab(const char *name)
 {
-    return lv_tabview_add_tab(s_tabview, name);
+    lv_obj_t *page = lv_tabview_add_tab(s_tabview, name);
+    if (s_tab_count >= UI_MAX_TABS) {
+        LV_LOG_WARN("UI_MAX_TABS reached, '%s' gets no focus group", name);
+        return page;
+    }
+    s_tabs[s_tab_count].page = page;
+    s_tabs[s_tab_count].group = lv_group_create();
+    s_build_group = s_tabs[s_tab_count].group;
+    s_tab_count++;
+    focus_active_tab(); /* new tab does not steal focus from the visible one */
+    return page;
 }
 
 void ui_set_status(const char *fmt, ...)
@@ -53,7 +98,12 @@ static void badge_key_cb(keyboard_badge_key_t key)
         lv_tabview_set_active(s_tabview, (active + 1) % count, LV_ANIM_ON);
     } else if (key == BADGE_KEY_SQUARE) {
         lv_tabview_set_active(s_tabview, (active + count - 1) % count, LV_ANIM_ON);
+    } else {
+        return;
     }
+    /* lv_tabview_set_active() does not send LV_EVENT_VALUE_CHANGED (only tab-bar
+     * clicks and swipes do), so move the focus across ourselves. */
+    focus_active_tab();
 }
 
 static void kbd_activity_cb(uint8_t keynum, uint8_t cap, bool pressed)
@@ -134,7 +184,7 @@ static void create_keyboard_tab(lv_obj_t *parent)
     s_kbd_textarea = lv_textarea_create(parent);
     lv_obj_set_size(s_kbd_textarea, LV_PCT(100), 200);
     lv_textarea_set_placeholder_text(s_kbd_textarea, "focus me and type on the badge keyboard");
-    lv_group_add_obj(s_group, s_kbd_textarea);
+    lv_group_add_obj(ui_group(), s_kbd_textarea);
 
     s_kbd_log_label = lv_label_create(parent);
     lv_label_set_text(s_kbd_log_label, "last key: none");
@@ -144,10 +194,8 @@ static void create_keyboard_tab(lv_obj_t *parent)
 
 void ui_init(lv_indev_t *keypad_indev)
 {
-    s_group = lv_group_create();
-    lv_group_set_default(s_group);
+    s_keypad = keypad_indev;
     if (keypad_indev) {
-        lv_indev_set_group(keypad_indev, s_group);
         keyboard_input_set_badge_key_cb(badge_key_cb);
     }
 
@@ -157,6 +205,7 @@ void ui_init(lv_indev_t *keypad_indev)
     s_tabview = lv_tabview_create(screen);
     lv_tabview_set_tab_bar_size(s_tabview, 56);
     lv_obj_set_size(s_tabview, LV_PCT(100), BOARD_LCD_V_RES - 36);
+    lv_obj_add_event_cb(s_tabview, tab_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
 
     s_status_label = lv_label_create(screen);
     lv_obj_align(s_status_label, LV_ALIGN_BOTTOM_LEFT, 8, -6);

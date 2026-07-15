@@ -1,5 +1,11 @@
 /* WiFi demo tab. The P4 has no radio: esp_wifi_remote forwards every
  * esp_wifi_* call over the esp-hosted SDIO link to the ESP32-C6.
+ *
+ * The WIFI_EVENT/IP_EVENT handlers run on the default event loop task
+ * ("sys_evt"), whose stack is only CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE
+ * (2304 B by default). They must therefore never call LVGL — the widget code
+ * overflows that stack. They only update the snapshot below; render_timer_cb
+ * draws it from the LVGL task (same split as sensors_app.c).
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
@@ -16,31 +22,46 @@
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
 #include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
 #include "lvgl.h"
 #include "ui.h"
 
 static const char *TAG = "wifi_app";
 
 #define MAX_APS 16
+#define RENDER_PERIOD_MS 200
 
 static lv_obj_t *s_status_label;
 static lv_obj_t *s_ap_list;
 static lv_obj_t *s_password_ta;
 static lv_obj_t *s_connect_btn;
+static lv_group_t *s_group; /* our tab's group: the AP buttons appear later */
 static char s_selected_ssid[33];
-static bool s_connect_requested;
-static bool s_wifi_ready;
 
+/* Shared between the event loop task and the LVGL task, guarded by s_lock. */
+static char s_status[128] = "Bringing up C6 radio link...";
+static bool s_status_dirty = true;
+static char s_ssids[MAX_APS][33];
+static int s_ap_count;
+static bool s_aps_dirty;
+static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
+
+static volatile bool s_connect_requested;
+static volatile bool s_wifi_ready;
+
+/* Safe to call from any task: only formats and stores, never touches LVGL. */
 static void set_wifi_status(const char *fmt, ...)
 {
-    static char buf[128];
+    char buf[sizeof(s_status)];
     va_list args;
     va_start(args, fmt);
     vsnprintf(buf, sizeof(buf), fmt, args);
     va_end(args);
-    if (s_status_label) {
-        lv_label_set_text(s_status_label, buf);
-    }
+
+    portENTER_CRITICAL(&s_lock);
+    strlcpy(s_status, buf, sizeof(s_status));
+    s_status_dirty = true;
+    portEXIT_CRITICAL(&s_lock);
 }
 
 static void ap_selected_cb(lv_event_t *e)
@@ -53,26 +74,67 @@ static void ap_selected_cb(lv_event_t *e)
     set_wifi_status("Selected '%s' — enter password, then Connect", s_selected_ssid);
 }
 
+static void render_timer_cb(lv_timer_t *timer)
+{
+    (void)timer;
+    /* static: only ever runs on the LVGL task, keeps ~660 B off its stack */
+    static char status[sizeof(s_status)];
+    static char ssids[MAX_APS][sizeof(s_ssids[0])];
+    bool status_dirty, aps_dirty;
+    int count;
+
+    portENTER_CRITICAL(&s_lock);
+    status_dirty = s_status_dirty;
+    aps_dirty = s_aps_dirty;
+    s_status_dirty = false;
+    s_aps_dirty = false;
+    count = s_ap_count;
+    if (status_dirty) {
+        strlcpy(status, s_status, sizeof(status));
+    }
+    if (aps_dirty) {
+        memcpy(ssids, s_ssids, sizeof(ssids));
+    }
+    portEXIT_CRITICAL(&s_lock);
+
+    if (status_dirty) {
+        lv_label_set_text(s_status_label, status);
+    }
+    if (!aps_dirty) {
+        return;
+    }
+    lv_obj_clean(s_ap_list);
+    for (int i = 0; i < count; i++) {
+        lv_obj_t *btn = lv_list_add_button(s_ap_list, LV_SYMBOL_WIFI, ssids[i]);
+        lv_obj_add_event_cb(btn, ap_selected_cb, LV_EVENT_CLICKED, NULL);
+        lv_group_add_obj(s_group, btn);
+    }
+}
+
 static void scan_done_handler(void)
 {
     uint16_t num = MAX_APS;
+    /* static: 16 records are far too big for the event task's 2304 B stack */
     static wifi_ap_record_t records[MAX_APS];
     if (esp_wifi_scan_get_ap_records(&num, records) != ESP_OK) {
+        set_wifi_status("Scan failed to read results");
         return;
     }
 
-    lvgl_port_lock(0);
-    lv_obj_clean(s_ap_list);
+    portENTER_CRITICAL(&s_lock);
+    s_ap_count = 0;
     for (uint16_t i = 0; i < num; i++) {
         if (records[i].ssid[0] == '\0') {
             continue;
         }
-        lv_obj_t *btn = lv_list_add_button(s_ap_list, LV_SYMBOL_WIFI, (const char *)records[i].ssid);
-        lv_obj_add_event_cb(btn, ap_selected_cb, LV_EVENT_CLICKED, NULL);
-        lv_group_add_obj(ui_group(), btn);
+        strlcpy(s_ssids[s_ap_count], (const char *)records[i].ssid, sizeof(s_ssids[0]));
+        s_ap_count++;
     }
-    set_wifi_status("Scan done: %u networks", num);
-    lvgl_port_unlock();
+    int count = s_ap_count;
+    s_aps_dirty = true;
+    portEXIT_CRITICAL(&s_lock);
+
+    set_wifi_status("Scan done: %d network(s)", count);
 }
 
 static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, void *data)
@@ -83,16 +145,12 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
                 scan_done_handler();
                 break;
             case WIFI_EVENT_STA_CONNECTED:
-                lvgl_port_lock(0);
                 set_wifi_status("Associated with '%s', waiting for IP...", s_selected_ssid);
-                lvgl_port_unlock();
                 break;
             case WIFI_EVENT_STA_DISCONNECTED: {
                 wifi_event_sta_disconnected_t *d = data;
-                lvgl_port_lock(0);
                 set_wifi_status("Disconnected (reason %d)%s", d->reason,
                                 s_connect_requested ? ", retrying..." : "");
-                lvgl_port_unlock();
                 if (s_connect_requested) {
                     esp_wifi_connect();
                 }
@@ -105,9 +163,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
         ip_event_got_ip_t *event = data;
         s_connect_requested = false;
         ESP_LOGI(TAG, "got IP " IPSTR, IP2STR(&event->ip_info.ip));
-        lvgl_port_lock(0);
         set_wifi_status("Connected: IP " IPSTR " (SNTP syncing)", IP2STR(&event->ip_info.ip));
-        lvgl_port_unlock();
         esp_netif_sntp_start();
     }
 }
@@ -168,9 +224,10 @@ void wifi_app_create_tab(void)
 {
     lv_obj_t *parent = ui_add_tab("WiFi");
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
+    s_group = ui_group();
 
     s_status_label = lv_label_create(parent);
-    lv_label_set_text(s_status_label, "Bringing up C6 radio link...");
+    lv_label_set_text(s_status_label, s_status);
 
     lv_obj_t *scan_btn = lv_button_create(parent);
     lv_obj_t *l = lv_label_create(scan_btn);
@@ -194,18 +251,20 @@ void wifi_app_create_tab(void)
     lv_obj_add_event_cb(s_connect_btn, connect_btn_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_add_flag(s_connect_btn, LV_OBJ_FLAG_HIDDEN);
     lv_group_add_obj(ui_group(), s_connect_btn);
+
+    lv_timer_create(render_timer_cb, RENDER_PERIOD_MS, NULL);
 }
 
 void wifi_app_start(void)
 {
     esp_err_t err = wifi_stack_init();
     s_wifi_ready = (err == ESP_OK);
-    lvgl_port_lock(0);
     if (s_wifi_ready) {
         set_wifi_status("C6 radio link up — press Scan");
+        lvgl_port_lock(0);
         ui_set_status("WiFi ready (via ESP32-C6)");
+        lvgl_port_unlock();
     } else {
         set_wifi_status("WiFi init failed: %s (see README: C6 recovery)", esp_err_to_name(err));
     }
-    lvgl_port_unlock();
 }
