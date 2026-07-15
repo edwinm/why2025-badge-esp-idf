@@ -4,3 +4,7 @@ managed_components/
 sdkconfig
 sdkconfig.old
 .DS_Store
+
+# Your local config: WiFi credentials + timezone. Never commit this.
+# Copy main/badge_config_example.h to main/badge_config.h and edit that.
+main/badge_config.h

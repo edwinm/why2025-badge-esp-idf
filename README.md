@@ -9,7 +9,7 @@ ESP32-C6 providing WiFi and BLE via esp-hosted.
 |---|---|---|
 | About | — | hardware overview + navigation help |
 | Keys | TCA8418 keyboard | typing test, badge-symbol key indicators |
-| WiFi | ESP32-C6 (esp-hosted) | scan, connect (password via badge keyboard), SNTP |
+| WiFi | ESP32-C6 (esp-hosted) | scan, connect (badge keyboard or `badge_config.h` auto-connect), SNTP clock |
 | BLE | ESP32-C6 (NimBLE over vHCI) | scan, list advertisers with name/RSSI |
 | SD | microSD (SDMMC) | card info, listing, write+readback test |
 | Audio | MAX98357A (I2S) | tones/melody, volume |
@@ -44,6 +44,43 @@ Two 720×720 ST7703 panels shipped on WHY2025 badges with different init
 sequences and DPI clocks. Black bezel = BONO (badge v2.1, 47 MHz), blue
 bezel = MOUNTAIN (badge v2.5, 58 MHz). A wrong choice shows a shifted,
 garbled, or blank image — rebuild with the other variant.
+
+## Configuration (WiFi + timezone)
+
+Optional — the badge works unconfigured. To set it up, copy the template and
+edit your copy:
+
+```sh
+cp main/badge_config_example.h main/badge_config.h
+$EDITOR main/badge_config.h
+idf.py build flash
+```
+
+`main/badge_config_example.h` is tracked and documents every setting — read it
+rather than this section if you just want to fill it in. **`main/badge_config.h`
+is gitignored**, which is the point: this repository is public, and your WiFi
+password must not end up in it. Don't `git add -f` it.
+
+| Setting | Effect when set | When empty |
+|---|---|---|
+| `BADGE_WIFI_SSID` | joins this network at boot | no auto-connect; use the WiFi tab by hand |
+| `BADGE_WIFI_PASSWORD` | password for the above | open network |
+| `BADGE_TIMEZONE` | local time on the WiFi tab clock (POSIX TZ) | UTC |
+| `BADGE_NTP_SERVER` | time source | — (defaults to `pool.ntp.org`) |
+
+Without a `badge_config.h`, `wifi_app.c` falls back to the same defaults, so a
+fresh clone builds and runs with no setup. The clock on the WiFi tab appears
+only once SNTP has synced, which needs a network — so it doubles as the quickest
+check that auto-connect worked.
+
+One gotcha, found the hard way: the **first** time you create `badge_config.h`
+the build does not notice it — ninja cannot depend on a file that did not exist
+when it last compiled, so your settings are silently ignored. Run `touch
+main/wifi_app.c` (or `idf.py fullclean`) once after creating it. Later edits
+rebuild normally.
+
+The settings are compiled in, so treat a flashed badge — and any `.bin` you hand
+out — as carrying the password in plain text.
 
 ## Hardware map (ESP32-P4 GPIO)
 
@@ -333,8 +370,11 @@ Verified on hardware (badge v2.1, BONO panel), via serial log and on-screen:
 
 **Not yet verified end-to-end:**
 
-- WiFi **connect** + SNTP: scanning and AP selection work, but joining a network
-  (password typed on the badge keyboard) has not been run through.
+- WiFi **connect** + SNTP (and therefore the clock, and `badge_config.h`
+  auto-connect): scanning and AP selection work, but actually joining a network
+  has not been run through — neither by hand nor from the config header. The
+  unconfigured path is verified: with an empty `BADGE_WIFI_SSID` the badge does
+  not auto-connect and behaves exactly as before.
 - LED animations: the WS2812 chain initializes cleanly, but the animations have
   not been confirmed by eye.
 - Camera: **removed** — the connector is mis-wired (see the camera erratum).

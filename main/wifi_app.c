@@ -13,7 +13,30 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
+
+/* Optional local settings: copy main/badge_config_example.h to
+ * main/badge_config.h (gitignored) and edit it. Absent = the defaults below,
+ * i.e. no auto-connect — so a fresh clone still builds and runs. */
+#if defined(__has_include)
+#  if __has_include("badge_config.h")
+#    include "badge_config.h"
+#  endif
+#endif
+#ifndef BADGE_WIFI_SSID
+#  define BADGE_WIFI_SSID ""
+#endif
+#ifndef BADGE_WIFI_PASSWORD
+#  define BADGE_WIFI_PASSWORD ""
+#endif
+#ifndef BADGE_TIMEZONE
+#  define BADGE_TIMEZONE "CET-1CEST,M3.5.0,M10.5.0/3"
+#endif
+#ifndef BADGE_NTP_SERVER
+#  define BADGE_NTP_SERVER "pool.ntp.org"
+#endif
 
 #include "esp_check.h"
 #include "esp_event.h"
@@ -32,6 +55,7 @@ static const char *TAG = "wifi_app";
 #define RENDER_PERIOD_MS 200
 
 static lv_obj_t *s_status_label;
+static lv_obj_t *s_clock_label;
 static lv_obj_t *s_ap_list;
 static lv_obj_t *s_password_ta;
 static lv_obj_t *s_connect_btn;
@@ -100,6 +124,18 @@ static void render_timer_cb(lv_timer_t *timer)
     if (status_dirty) {
         lv_label_set_text(s_status_label, status);
     }
+
+    /* Clock: only meaningful once SNTP has set the wall clock. Before the first
+     * sync the RTC sits in 1970, so use the year to tell "synced" from "not". */
+    time_t now = time(NULL);
+    struct tm tm_local;
+    localtime_r(&now, &tm_local);
+    if (tm_local.tm_year + 1900 >= 2024) {
+        char buf[64];
+        strftime(buf, sizeof(buf), "Clock: %Y-%m-%d %H:%M:%S %Z", &tm_local);
+        lv_label_set_text(s_clock_label, buf);
+    }
+
     if (!aps_dirty) {
         return;
     }
@@ -182,12 +218,14 @@ static void scan_btn_cb(lv_event_t *e)
     set_wifi_status(err == ESP_OK ? "Scanning..." : "Scan failed to start");
 }
 
-static void connect_btn_cb(lv_event_t *e)
+/* Join a network. Shared by the Connect button and the badge_config.h
+ * auto-connect, so both take the same retry path on WIFI_EVENT_STA_DISCONNECTED. */
+static void wifi_connect_to(const char *ssid, const char *password)
 {
-    (void)e;
     wifi_config_t cfg = {0};
-    strlcpy((char *)cfg.sta.ssid, s_selected_ssid, sizeof(cfg.sta.ssid));
-    strlcpy((char *)cfg.sta.password, lv_textarea_get_text(s_password_ta), sizeof(cfg.sta.password));
+    strlcpy((char *)cfg.sta.ssid, ssid, sizeof(cfg.sta.ssid));
+    strlcpy((char *)cfg.sta.password, password, sizeof(cfg.sta.password));
+    strlcpy(s_selected_ssid, ssid, sizeof(s_selected_ssid));
 
     esp_wifi_disconnect();
     if (esp_wifi_set_config(WIFI_IF_STA, &cfg) != ESP_OK) {
@@ -196,7 +234,13 @@ static void connect_btn_cb(lv_event_t *e)
     }
     s_connect_requested = true;
     esp_wifi_connect();
-    set_wifi_status("Connecting to '%s'...", s_selected_ssid);
+    set_wifi_status("Connecting to '%s'...", ssid);
+}
+
+static void connect_btn_cb(lv_event_t *e)
+{
+    (void)e;
+    wifi_connect_to(s_selected_ssid, lv_textarea_get_text(s_password_ta));
 }
 
 static esp_err_t wifi_stack_init(void)
@@ -214,7 +258,7 @@ static esp_err_t wifi_stack_init(void)
     ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_STA), TAG, "set mode");
     ESP_RETURN_ON_ERROR(esp_wifi_start(), TAG, "wifi start");
 
-    esp_sntp_config_t sntp_cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+    esp_sntp_config_t sntp_cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG(BADGE_NTP_SERVER);
     sntp_cfg.start = false;
     esp_netif_sntp_init(&sntp_cfg);
     return ESP_OK;
@@ -228,6 +272,10 @@ void wifi_app_create_tab(void)
 
     s_status_label = lv_label_create(parent);
     lv_label_set_text(s_status_label, s_status);
+
+    /* Shows local time once SNTP has synced; proves BADGE_TIMEZONE is applied. */
+    s_clock_label = lv_label_create(parent);
+    lv_label_set_text(s_clock_label, "Clock: waiting for SNTP...");
 
     lv_obj_t *scan_btn = lv_button_create(parent);
     lv_obj_t *l = lv_label_create(scan_btn);
@@ -257,13 +305,26 @@ void wifi_app_create_tab(void)
 
 void wifi_app_start(void)
 {
+    /* Timezone first: it applies to the clock regardless of whether WiFi comes
+     * up, and an empty BADGE_TIMEZONE means "leave TZ alone" (i.e. UTC). */
+    if (BADGE_TIMEZONE[0] != '\0') {
+        setenv("TZ", BADGE_TIMEZONE, 1);
+        tzset();
+    }
+
     esp_err_t err = wifi_stack_init();
     s_wifi_ready = (err == ESP_OK);
     if (s_wifi_ready) {
-        set_wifi_status("C6 radio link up — press Scan");
         lvgl_port_lock(0);
         ui_set_status("WiFi ready (via ESP32-C6)");
         lvgl_port_unlock();
+
+        if (BADGE_WIFI_SSID[0] != '\0') {
+            ESP_LOGI(TAG, "auto-connecting to '%s' (from badge_config.h)", BADGE_WIFI_SSID);
+            wifi_connect_to(BADGE_WIFI_SSID, BADGE_WIFI_PASSWORD);
+        } else {
+            set_wifi_status("C6 radio link up — press Scan");
+        }
     } else {
         set_wifi_status("WiFi init failed: %s (see README: C6 recovery)", esp_err_to_name(err));
     }
